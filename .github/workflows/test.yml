@@ -1,0 +1,216 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    services:
+      dgraph:
+        image: dgraph/standalone:latest
+        ports:
+          - 8080:8080
+          - 9080:9080
+        options: >-
+          --health-cmd "curl -f http://localhost:8080/health || exit 1"
+          --health-interval 30s
+          --health-timeout 10s
+          --health-retries 5
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install uv
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+
+    - name: Wait for Dgraph to be ready
+      run: |
+        timeout 60 bash -c 'until curl -f http://localhost:8080/health; do sleep 2; done'
+
+    - name: Run linting
+      run: |
+        uv run black --check src/ tests/
+        uv run isort --check-only src/ tests/
+        uv run flake8 src/ tests/
+
+    - name: Run type checking
+      run: |
+        uv run mypy src/
+
+    - name: Run unit tests
+      run: |
+        uv run pytest tests/ -m "not integration" --cov=langextract_graph --cov-report=xml --cov-report=term-missing -v
+
+    - name: Run integration tests
+      run: |
+        uv run pytest tests/ -m integration --cov=langextract_graph --cov-append --cov-report=xml --cov-report=term-missing -v
+      env:
+        DGRAPH_HOST: localhost
+        DGRAPH_PORT: 9080
+
+    - name: Upload coverage reports to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./coverage.xml
+        fail_ci_if_error: false
+        verbose: true
+
+  test-without-dgraph:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install uv
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+
+    - name: Run tests without external dependencies
+      run: |
+        uv run pytest tests/ -m "not requires_dgraph and not requires_api_key" --cov=langextract_graph --cov-report=term-missing -v
+
+  security:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: "3.10"
+    
+    - name: Install uv
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+    
+    - name: Run security checks
+      run: |
+        # Check for known security vulnerabilities
+        uv run pip-audit
+        
+        # Check for common security issues in code
+        uv run bandit -r src/ -f json -o bandit-report.json || true
+    
+    - name: Upload security reports
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: security-reports
+        path: |
+          bandit-report.json
+
+  docs:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: "3.10"
+    
+    - name: Install uv
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+    
+    - name: Check documentation builds
+      run: |
+        # Check that README renders properly
+        python -c "import markdown; markdown.markdown(open('README.md').read())"
+        
+        # Check that all example files exist and are valid
+        python -c "
+        import os
+        from pathlib import Path
+        
+        examples_dir = Path('examples')
+        if examples_dir.exists():
+            for py_file in examples_dir.glob('**/*.py'):
+                print(f'Checking {py_file}')
+                with open(py_file) as f:
+                    compile(f.read(), str(py_file), 'exec')
+            print('All Python example files are valid')
+        "
+
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: "3.10"
+    
+    - name: Install uv
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+    
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+    
+    - name: Build package
+      run: |
+        uv build
+    
+    - name: Check package
+      run: |
+        uv run twine check dist/*
+    
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: package-artifacts
+        path: dist/

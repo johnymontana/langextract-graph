@@ -1,0 +1,91 @@
+# Docker Compose file for running Dgraph locally
+# This provides an easy way to start Dgraph for development and testing
+
+version: '3.8'
+
+services:
+  # Dgraph Zero - Cluster management and metadata
+  zero:
+    image: dgraph/dgraph:latest
+    container_name: langextract-dgraph-zero
+    ports:
+      - "5080:5080"
+      - "6080:6080"
+    command: dgraph zero --my=zero:5080 --replicas=1 --idx=1
+    volumes:
+      - zero-data:/dgraph
+    networks:
+      - dgraph-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Dgraph Alpha - Main database server
+  alpha:
+    image: dgraph/dgraph:latest
+    container_name: langextract-dgraph-alpha
+    ports:
+      - "9080:9080"
+      - "8080:8080"
+    command: dgraph alpha --my=alpha:7080 --zero=zero:5080 --security whitelist=0.0.0.0/0
+    volumes:
+      - alpha-data:/dgraph
+    networks:
+      - dgraph-network
+    depends_on:
+      - zero
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Dgraph Ratel - Web UI for Dgraph (optional)
+  ratel:
+    image: dgraph/dgraph:latest
+    container_name: langextract-dgraph-ratel
+    ports:
+      - "8000:8000"
+    command: dgraph-ratel
+    networks:
+      - dgraph-network
+    depends_on:
+      - alpha
+    restart: unless-stopped
+
+networks:
+  dgraph-network:
+    driver: bridge
+
+volumes:
+  zero-data:
+    name: langextract-dgraph-zero-data
+  alpha-data:
+    name: langextract-dgraph-alpha-data
+
+# Usage:
+# 
+# Start Dgraph:
+#   docker-compose up -d
+#
+# View logs:
+#   docker-compose logs -f
+#
+# Stop Dgraph:
+#   docker-compose down
+#
+# Remove all data (CAUTION!):
+#   docker-compose down -v
+#
+# Access Dgraph:
+#   - Alpha (GraphQL/gRPC): http://localhost:8080
+#   - Ratel (Web UI): http://localhost:8000
+#   - Zero (Admin): http://localhost:6080
+#
+# Health checks:
+#   curl http://localhost:8080/health
+#   curl http://localhost:6080/health
